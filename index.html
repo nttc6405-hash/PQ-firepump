@@ -1,0 +1,719 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>消防車供水動態模擬</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <style>
+        /* 水流動畫 */
+        @keyframes flowAnimation {
+            from { background-position: 40px 0; }
+            to   { background-position: 0 0; }
+        }
+        .pipe-flow {
+            background-image: repeating-linear-gradient(
+                45deg,
+                rgba(255,255,255,0.25) 25%, transparent 25%,
+                transparent 50%,
+                rgba(255,255,255,0.25) 50%, rgba(255,255,255,0.25) 75%,
+                transparent 75%, transparent
+            );
+            background-size: 40px 40px;
+            animation: flowAnimation 1s linear infinite;
+        }
+        /* 氣蝕震動 */
+        @keyframes cavShake {
+            0%,100%{ transform:translate(0,0) rotate(0deg); }
+            15%    { transform:translate(-3px,-2px) rotate(-1deg); }
+            35%    { transform:translate(3px,2px) rotate(0.8deg); }
+            55%    { transform:translate(-2px,3px) rotate(-0.5deg); }
+            75%    { transform:translate(3px,-1px) rotate(1deg); }
+        }
+        .shake-danger {
+            animation: cavShake 0.25s infinite;
+            border-color: #ef4444 !important;
+            box-shadow: 0 0 20px rgba(239,68,68,0.55) !important;
+        }
+        /* 超壓脈衝 */
+        @keyframes pressurePulse {
+            0%,100%{ box-shadow: 0 0 0 0 rgba(234,88,12,0.5); }
+            50%    { box-shadow: 0 0 0 8px rgba(234,88,12,0); }
+        }
+        .pulse-overpressure { animation: pressurePulse 1.2s ease infinite; }
+
+        /* 滑桿客製化 */
+        input[type="range"] { -webkit-appearance:none; appearance:none; height:8px; border-radius:4px; outline:none; }
+        input[type="range"].accent-blue-500::-webkit-slider-thumb  { -webkit-appearance:none; width:20px; height:20px; border-radius:50%; background:#3b82f6; cursor:pointer; box-shadow:0 1px 4px rgba(0,0,0,.2); }
+        input[type="range"].accent-red-500::-webkit-slider-thumb   { -webkit-appearance:none; width:20px; height:20px; border-radius:50%; background:#ef4444; cursor:pointer; box-shadow:0 1px 4px rgba(0,0,0,.2); }
+        input[type="range"].accent-orange-500::-webkit-slider-thumb{ -webkit-appearance:none; width:20px; height:20px; border-radius:50%; background:#f97316; cursor:pointer; box-shadow:0 1px 4px rgba(0,0,0,.2); }
+
+        /* details 隱藏箭頭 */
+        details > summary { list-style:none; }
+        details > summary::-webkit-details-marker { display:none; }
+
+        /* 預設按鈕 */
+        .preset-btn { transition: all .15s; }
+        .preset-btn:hover  { filter: brightness(1.08); }
+        .preset-btn:active { transform: scale(.96); }
+    </style>
+</head>
+<body class="bg-slate-100 text-slate-800 font-sans min-h-screen p-4 md:p-6">
+<div class="max-w-5xl mx-auto space-y-5">
+
+    <!-- 標題 -->
+    <div class="text-center pt-2 pb-1">
+        <h1 class="text-3xl md:text-4xl font-black text-slate-900 mb-1">
+            <i class="fa-solid fa-truck-water text-red-600 mr-2"></i>消防車供水動態模擬
+        </h1>
+        <p class="text-slate-500 text-sm">基於 EN 1028-FPN 10-1000-2 離心幫浦物理特性 · 壓力疊加 · 搶水氣蝕模擬</p>
+    </div>
+
+    <!-- 快速情境 -->
+    <div class="bg-white rounded-xl shadow p-4">
+        <p class="text-xs font-bold text-slate-400 uppercase tracking-widest mb-3">快速情境預設</p>
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-2">
+            <button class="preset-btn bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-lg px-3 py-2 text-sm font-semibold text-left"
+                    onclick="applyPreset(5,1500,8,1000)">
+                <i class="fa-solid fa-check-circle text-emerald-500 mr-1"></i>標準中繼<br>
+                <span class="text-xs font-normal text-slate-500">5bar · 1500L · 8bar · 1000L</span>
+            </button>
+            <button class="preset-btn bg-yellow-50 border border-yellow-300 text-yellow-800 rounded-lg px-3 py-2 text-sm font-semibold text-left"
+                    onclick="applyPreset(3,900,10,800)">
+                <i class="fa-solid fa-triangle-exclamation text-yellow-500 mr-1"></i>供水吃緊<br>
+                <span class="text-xs font-normal text-slate-500">3bar · 900L · 10bar · 800L</span>
+            </button>
+            <button class="preset-btn bg-red-50 border border-red-300 text-red-800 rounded-lg px-3 py-2 text-sm font-semibold text-left"
+                    onclick="applyPreset(2,700,10,1200)">
+                <i class="fa-solid fa-skull text-red-500 mr-1"></i>搶水危機<br>
+                <span class="text-xs font-normal text-slate-500">2bar · 700L · 10bar · 1200L</span>
+            </button>
+            <button class="preset-btn bg-orange-50 border border-orange-300 text-orange-800 rounded-lg px-3 py-2 text-sm font-semibold text-left"
+                    onclick="applyPreset(8,2000,10,2000)">
+                <i class="fa-solid fa-bomb text-orange-500 mr-1"></i>超壓測試<br>
+                <span class="text-xs font-normal text-slate-500">8bar · 2000L · 10bar · 2000L</span>
+            </button>
+        </div>
+    </div>
+
+    <!-- 動態管路視覺 -->
+    <div class="bg-white rounded-xl shadow-lg p-5">
+        <h2 class="text-base font-bold text-slate-500 uppercase tracking-widest mb-5 text-center">動態系統管路圖</h2>
+
+        <div class="flex flex-col md:flex-row items-center justify-between gap-3">
+
+            <!-- A車 -->
+            <div class="flex flex-col items-center w-36 shrink-0">
+                <div class="bg-blue-50 border-4 border-blue-200 rounded-2xl w-24 h-24 flex flex-col items-center justify-center shadow-inner mb-2">
+                    <i class="fa-solid fa-faucet-drip text-blue-500 text-3xl mb-1"></i>
+                    <span id="dispAOut" class="text-blue-700 font-black text-sm">5 bar</span>
+                </div>
+                <span class="font-bold text-sm text-center text-slate-700">A車<br><span class="font-normal text-xs text-slate-400">水源中繼端</span></span>
+            </div>
+
+            <!-- 管路 A→B -->
+            <div class="flex-grow flex flex-col items-center w-full md:w-auto">
+                <div id="pipeAB" class="w-2 h-12 md:w-full md:h-4 bg-blue-500 pipe-flow rounded-full transition-all duration-300"></div>
+                <span id="labelAB" class="text-xs text-slate-400 mt-1 hidden md:block">進水: 1000 L/min</span>
+            </div>
+
+            <!-- B車 (幫浦) -->
+            <div id="nodeB" class="flex flex-col items-center w-44 shrink-0 rounded-2xl p-3 bg-slate-50 border-2 border-slate-200 transition-all duration-300">
+                <div class="w-full text-center mb-2">
+                    <i class="fa-solid fa-fire-truck text-red-500 text-3xl"></i>
+                </div>
+                <!-- 壓力分解顯示 -->
+                <div class="w-full bg-white rounded-xl border border-slate-200 px-3 py-2 text-xs space-y-1 font-mono">
+                    <div class="flex justify-between items-center text-blue-600">
+                        <span>⬇ 進水壓</span>
+                        <span id="dispBInlet" class="font-bold">5.0 bar</span>
+                    </div>
+                    <div class="flex justify-between items-center text-red-600">
+                        <span>＋ 幫浦增壓</span>
+                        <span id="dispBDev" class="font-bold">+10.0 bar</span>
+                    </div>
+                    <div class="flex justify-between items-center text-slate-700 font-bold border-t border-slate-200 pt-1">
+                        <span>＝ 出水壓</span>
+                        <span id="dispBOut" class="font-bold">15.0 bar</span>
+                    </div>
+                </div>
+                <span class="font-bold text-xs text-center mt-2 text-slate-600">B車 主攻車<br><span class="font-normal text-slate-400">Ziegler FPN 10-1000</span></span>
+            </div>
+
+            <!-- 管路 B→火場 -->
+            <div class="flex-grow flex flex-col items-center w-full md:w-auto">
+                <div id="pipeBOut" class="w-2 h-12 md:w-full md:h-4 bg-blue-500 pipe-flow rounded-full transition-all duration-300"></div>
+                <span id="labelBOut" class="text-xs text-slate-400 mt-1 hidden md:block">出水: 1000 L/min</span>
+            </div>
+
+            <!-- 火場結果 -->
+            <div class="flex flex-col items-center w-40 shrink-0">
+                <div class="bg-orange-50 border-4 border-orange-200 rounded-full w-32 h-32 flex flex-col items-center justify-center shadow-lg mb-2 transition-colors duration-300">
+                    <span class="text-xs text-slate-500">總出水壓力</span>
+                    <span id="dispTotalPres" class="text-4xl font-black text-orange-600 leading-none mt-1">15.0</span>
+                    <span class="text-xs text-slate-500">bar</span>
+                </div>
+                <span class="font-bold text-sm text-center text-slate-700">火場出水端</span>
+                <span id="dispActualFlow" class="mt-1 bg-blue-100 text-blue-700 text-xs font-bold px-3 py-1 rounded-full">1000 L/min</span>
+            </div>
+
+        </div>
+    </div>
+
+    <!-- P-Q 特性曲線圖 -->
+    <details class="bg-white rounded-xl shadow-lg group" id="pqSection">
+        <summary class="flex items-center justify-between p-5 cursor-pointer hover:bg-slate-50 rounded-xl transition-colors select-none">
+            <h2 class="text-base font-bold text-slate-700">
+                <i class="fa-solid fa-chart-line text-red-500 mr-2"></i>B車幫浦增壓量 P-Q 曲線（即時）
+            </h2>
+            <div class="flex items-center gap-3">
+                <div class="hidden md:flex items-center gap-3 text-xs text-slate-400">
+                    <span><span class="inline-block w-3 h-3 rounded-full bg-blue-500 mr-1"></span>工作點</span>
+                    <span><span class="inline-block w-4 border-t-2 border-red-500 mr-1"></span>幫浦曲線</span>
+                    <span><span class="inline-block w-4 border-t-2 border-dashed border-orange-500 mr-1"></span>增壓上限</span>
+                </div>
+                <i class="fa-solid fa-chevron-down text-slate-400 group-open:rotate-180 transition-transform duration-200 ml-2"></i>
+            </div>
+        </summary>
+        <div class="px-5 pb-5">
+        <div class="w-full overflow-x-auto">
+            <!--
+              座標系：viewBox 420×230，繪圖區 x∈[52,390] y∈[12,192]
+              公式： toX(Q) = 52 + (Q/2200)*338   toY(H) = 192 - (H/18)*180
+              Q=500→x=129, 1000→206, 1500→283, 2000→359
+              H=2→y=172, 4→152, 6→132, 8→112, 10→92, 12→72, 14→52, 16→32, 17→22
+            -->
+            <svg id="pqChart" viewBox="0 0 420 230" class="w-full" style="min-width:300px" aria-label="幫浦P-Q特性曲線">
+
+                <!-- 背景格線（座標以 toY/toX 公式計算，maxH=18, maxQ=2200） -->
+                <g stroke="#e2e8f0" stroke-width="0.8">
+                    <!-- 垂直格線 Q=500,1000,1500,2000 -->
+                    <line x1="129" y1="12" x2="129" y2="192"/>
+                    <line x1="206" y1="12" x2="206" y2="192"/>
+                    <line x1="283" y1="12" x2="283" y2="192"/>
+                    <line x1="359" y1="12" x2="359" y2="192"/>
+                    <!-- 水平格線 H=2,4,6,8,10,12,14,16 bar -->
+                    <line x1="52" y1="172" x2="390" y2="172"/>
+                    <line x1="52" y1="152" x2="390" y2="152"/>
+                    <line x1="52" y1="132" x2="390" y2="132"/>
+                    <line x1="52" y1="112" x2="390" y2="112"/>
+                    <line x1="52" y1="92"  x2="390" y2="92"/>
+                    <line x1="52" y1="72"  x2="390" y2="72"/>
+                    <line x1="52" y1="52"  x2="390" y2="52"/>
+                    <line x1="52" y1="32"  x2="390" y2="32"/>
+                </g>
+
+                <!-- 動態極限線：17bar系統極限 − A車進水壓 = B車增壓量上限 -->
+                <!-- ※ 17 bar 是系統最高容許工作壓力(MAWP)，非全閉揚程 -->
+                <line id="pqLimitLine" x1="52" y1="22" x2="390" y2="22"
+                      stroke="#f97316" stroke-width="1.8" stroke-dasharray="6,4" opacity="0.85"/>
+                <text id="pqLimitLabel" x="55" y="19" font-size="8.5" fill="#ea580c" font-weight="bold">增壓上限（動態）</text>
+
+                <!-- 額定工作點十字線 (Q=1000, 動態H=bPumpSet) -->
+                <line id="pqRatedV" x1="206" y1="12" x2="206" y2="192"
+                      stroke="#94a3b8" stroke-width="1" stroke-dasharray="3,3" opacity="0.6"/>
+                <line id="pqRatedH" x1="52" y1="112" x2="206" y2="112"
+                      stroke="#94a3b8" stroke-width="1" stroke-dasharray="3,3" opacity="0.6"/>
+                <circle id="pqRatedDot" cx="206" cy="112" r="4" fill="#94a3b8" opacity="0.7"/>
+                <text id="pqRatedLabel" x="209" y="109" font-size="8" fill="#64748b">額定點</text>
+
+                <!-- 幫浦曲線（動態） -->
+                <polyline id="pqCurve" points="" fill="none" stroke="#ef4444" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+
+                <!-- 工作點（動態） -->
+                <circle id="pqOpPoint" cx="206" cy="112" r="7" fill="#3b82f6" stroke="white" stroke-width="2" filter="drop-shadow(0 1px 3px rgba(0,0,0,0.3))"/>
+
+                <!-- 軸線 -->
+                <line x1="52" y1="12" x2="52" y2="192" stroke="#334155" stroke-width="2"/>
+                <line x1="52" y1="192" x2="390" y2="192" stroke="#334155" stroke-width="2"/>
+                <polygon points="390,189 398,192 390,195" fill="#334155"/>
+                <polygon points="49,12 52,4 55,12" fill="#334155"/>
+
+                <!-- X 軸標籤 -->
+                <text x="129" y="205" text-anchor="middle" font-size="9" fill="#64748b">500</text>
+                <text x="206" y="205" text-anchor="middle" font-size="9" fill="#64748b">1000</text>
+                <text x="283" y="205" text-anchor="middle" font-size="9" fill="#64748b">1500</text>
+                <text x="359" y="205" text-anchor="middle" font-size="9" fill="#64748b">2000</text>
+                <text x="225" y="220" text-anchor="middle" font-size="10" fill="#475569" font-weight="600">流量 Q (L/min)</text>
+
+                <!-- Y 軸標籤（文字基線位於格線y+3） -->
+                <text x="46" y="175" text-anchor="end" font-size="9" fill="#64748b">2</text>
+                <text x="46" y="155" text-anchor="end" font-size="9" fill="#64748b">4</text>
+                <text x="46" y="135" text-anchor="end" font-size="9" fill="#64748b">6</text>
+                <text x="46" y="115" text-anchor="end" font-size="9" fill="#64748b">8</text>
+                <text x="46" y="95"  text-anchor="end" font-size="9" fill="#64748b">10</text>
+                <text x="46" y="75"  text-anchor="end" font-size="9" fill="#64748b">12</text>
+                <text x="46" y="55"  text-anchor="end" font-size="9" fill="#64748b">14</text>
+                <text x="46" y="35"  text-anchor="end" font-size="9" fill="#64748b">16</text>
+                <text x="12" y="105" text-anchor="middle" font-size="10" fill="#475569" font-weight="600"
+                      transform="rotate(-90,12,105)">增壓量 H (bar)</text>
+
+                <!-- 動態：關斷壓標籤 -->
+                <text id="pqShutoffLabel" x="55" y="26" font-size="9" fill="#dc2626" font-weight="bold">關斷壓</text>
+            </svg>
+        </div>
+        <!-- 重要說明 -->
+        <div class="mt-2 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 text-xs text-amber-800">
+            <i class="fa-solid fa-triangle-exclamation mr-1 text-amber-500"></i>
+            <strong>Y 軸為 B 車幫浦增壓量（非總出水壓）</strong>。
+            橘色虛線 = 增壓安全上限 = <strong>17 − A車進水壓</strong>，隨 A 車壓力設定動態調整。
+            17 bar 是系統整體<strong>耐壓極限 (MAWP)</strong>，非全閉揚程（全閉揚程 ≈ 設定值 × 1.3 ≈ 最高 13 bar）。
+        </div>
+        </div><!-- /px-5 pb-5 -->
+    </details>
+
+    <!-- 警報面板 -->
+    <div id="alertPanel" class="rounded-xl p-4 md:p-5 font-bold shadow-md transition-all duration-300 flex flex-col md:flex-row items-center justify-center gap-3 text-center md:text-left bg-emerald-100 border-2 border-emerald-400 text-emerald-800">
+        <i id="alertIcon" class="fa-solid fa-shield-check text-3xl text-emerald-500"></i>
+        <div>
+            <div id="alertTitle" class="text-base md:text-lg">供水系統平衡</div>
+            <div id="alertDetail" class="font-normal text-sm text-emerald-700">管路與幫浦運作安全，各項參數正常。</div>
+        </div>
+    </div>
+
+    <!-- 控制面板 -->
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
+
+        <!-- A車控制 -->
+        <div class="bg-white rounded-xl shadow p-5 border-t-4 border-blue-400">
+            <div class="flex items-center mb-5 border-b pb-3">
+                <i class="fa-solid fa-tint text-blue-500 text-xl w-8"></i>
+                <div>
+                    <h3 class="text-lg font-bold leading-tight">A車　水源中繼端</h3>
+                    <p class="text-xs text-slate-400">提供加壓水源給前方 B 車</p>
+                </div>
+            </div>
+            <div class="space-y-5">
+                <div>
+                    <div class="flex justify-between mb-1">
+                        <label class="font-semibold text-slate-700 text-sm">送出水壓 (bar)</label>
+                        <span id="valAPressure" class="text-blue-600 font-bold bg-blue-50 px-2 py-0.5 rounded text-sm">5 bar</span>
+                    </div>
+                    <input type="range" id="sliderAPressure" min="0" max="10" step="0.5" value="5"
+                           class="w-full accent-blue-500 bg-slate-200 rounded-lg cursor-pointer">
+                    <p class="text-xs text-slate-400 mt-1.5 flex items-start gap-1">
+                        <i class="fa-solid fa-circle-info mt-0.5 text-blue-300"></i>
+                        傳遞給 B 車進水口的一次側壓力（疊加於 B 車自身增壓之上）
+                    </p>
+                </div>
+                <div>
+                    <div class="flex justify-between mb-1">
+                        <label class="font-semibold text-slate-700 text-sm">最大供水量 (L/min)</label>
+                        <span id="valACapacity" class="text-blue-600 font-bold bg-blue-50 px-2 py-0.5 rounded text-sm">1500 L/min</span>
+                    </div>
+                    <input type="range" id="sliderACapacity" min="0" max="2000" step="100" value="1500"
+                           class="w-full accent-blue-500 bg-slate-200 rounded-lg cursor-pointer">
+                    <p class="text-xs text-slate-400 mt-1.5 flex items-start gap-1">
+                        <i class="fa-solid fa-circle-info mt-0.5 text-blue-300"></i>
+                        水源車或中繼幫浦的最大出水能力上限
+                    </p>
+                </div>
+            </div>
+        </div>
+
+        <!-- B車控制 -->
+        <div class="bg-white rounded-xl shadow p-5 border-t-4 border-red-500">
+            <div class="flex items-center mb-4 border-b pb-3">
+                <i class="fa-solid fa-fire text-red-500 text-xl w-8"></i>
+                <div>
+                    <h3 class="text-lg font-bold leading-tight">B車　主攻幫浦端</h3>
+                    <p class="text-xs text-slate-400">Ziegler 離心幫浦 · 二次加壓</p>
+                </div>
+            </div>
+
+            <!-- 折疊名牌 -->
+            <details class="mb-5 bg-slate-50 rounded-xl border border-slate-200 group cursor-pointer">
+                <summary class="font-semibold p-3 text-sm text-slate-700 flex justify-between items-center hover:bg-slate-100 rounded-xl transition-colors">
+                    <span><i class="fa-solid fa-gear text-slate-400 mr-2"></i>Ziegler 幫浦性能規格</span>
+                    <i class="fa-solid fa-chevron-down text-slate-400 group-open:rotate-180 transition-transform duration-200"></i>
+                </summary>
+                <div class="p-3 pt-0 text-xs text-slate-600 border-t border-slate-200 mt-0 grid grid-cols-2 gap-1.5">
+                    <div class="col-span-2 text-slate-400 font-mono">EN 1028-FPN 10-1000-2（二級離心幫浦）</div>
+                    <div class="bg-white rounded p-1.5 border border-slate-100">
+                        <span class="text-slate-400 block">額定壓力</span>
+                        <span class="font-bold text-slate-800">10 bar @ 1000 L/min</span>
+                    </div>
+                    <div class="bg-white rounded p-1.5 border border-slate-100">
+                        <span class="text-slate-400 block">關斷壓力（Q=0）</span>
+                        <span class="font-bold text-orange-600" id="specShutoff">13.0 bar</span>
+                    </div>
+                    <div class="bg-white rounded p-1.5 border border-slate-100">
+                        <span class="text-slate-400 block">最大流量（H=0）</span>
+                        <span class="font-bold text-slate-800" id="specMaxFlow">~2082 L/min</span>
+                    </div>
+                    <div class="bg-white rounded p-1.5 border border-slate-100">
+                        <span class="text-slate-400 block">系統極限壓力</span>
+                        <span class="font-bold text-red-600">17 bar</span>
+                    </div>
+                    <div class="bg-white rounded p-1.5 border border-slate-100">
+                        <span class="text-slate-400 block">轉速（額定）</span>
+                        <span class="font-bold text-slate-800">3220 RPM</span>
+                    </div>
+                    <div class="bg-white rounded p-1.5 border border-slate-100">
+                        <span class="text-slate-400 block">NPSH 需求</span>
+                        <span class="font-bold text-slate-800">≤ 3 m (0.3 bar)</span>
+                    </div>
+                    <div class="col-span-2 bg-blue-50 rounded p-2 border border-blue-100 text-blue-700">
+                        <i class="fa-solid fa-lightbulb mr-1 text-blue-400"></i>
+                        曲線公式 H<sub>幫浦</sub> = 1.3×P<sub>設定</sub> − 3×(Q/1000)²<br>
+                        關斷壓 = 1.3× 設定值，額定點壓力 = 設定值（物理正確）
+                    </div>
+                </div>
+            </details>
+
+            <div class="space-y-5">
+                <div>
+                    <div class="flex justify-between mb-1">
+                        <label class="font-semibold text-slate-700 text-sm">幫浦設定壓力 (bar)</label>
+                        <span id="valBEffort" class="text-red-600 font-bold bg-red-50 px-2 py-0.5 rounded text-sm">8 bar</span>
+                    </div>
+                    <input type="range" id="sliderBEffort" min="0" max="10" step="0.5" value="8"
+                           class="w-full accent-red-500 bg-slate-200 rounded-lg cursor-pointer">
+                    <p class="text-xs text-slate-400 mt-1.5 flex items-start gap-1">
+                        <i class="fa-solid fa-circle-info mt-0.5 text-red-300"></i>
+                        對應額定流量 (1000 L/min) 的目標增壓值；低流量時壓力更高（關斷壓 ≈ 1.3×）
+                    </p>
+                </div>
+                <div>
+                    <div class="flex justify-between mb-1">
+                        <label class="font-semibold text-slate-700 text-sm">火場出水需求 (L/min)</label>
+                        <span id="valBTarget" class="text-orange-600 font-bold bg-orange-50 px-2 py-0.5 rounded text-sm">1000 L/min</span>
+                    </div>
+                    <input type="range" id="sliderBTarget" min="0" max="2000" step="100" value="1000"
+                           class="w-full accent-orange-500 bg-slate-200 rounded-lg cursor-pointer">
+                    <p class="text-xs text-slate-400 mt-1.5 flex items-start gap-1">
+                        <i class="fa-solid fa-circle-info mt-0.5 text-orange-300"></i>
+                        前方瞄子手開啟管線所需的出水流量
+                    </p>
+                </div>
+
+                <!-- 供水裕度指示條 -->
+                <div>
+                    <div class="flex justify-between text-xs text-slate-500 mb-1">
+                        <span>供水裕度</span>
+                        <span id="supplyRatioLabel">需求/供給 = 67%</span>
+                    </div>
+                    <div class="bg-slate-100 rounded-full h-3 overflow-hidden">
+                        <div id="supplyBar" class="h-full rounded-full transition-all duration-300 bg-emerald-400" style="width:67%"></div>
+                    </div>
+                    <div class="flex justify-between text-xs mt-0.5 text-slate-400">
+                        <span>安全</span>
+                        <span class="text-yellow-500">警戒 80%</span>
+                        <span class="text-red-500">搶水 100%</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 物理名詞說明 -->
+    <details class="bg-white rounded-xl shadow p-5 group cursor-pointer">
+        <summary class="font-bold text-slate-700 flex justify-between items-center hover:text-slate-900 transition-colors">
+            <span><i class="fa-solid fa-book-open text-slate-400 mr-2"></i>物理概念說明</span>
+            <i class="fa-solid fa-chevron-down text-slate-400 group-open:rotate-180 transition-transform duration-200"></i>
+        </summary>
+        <div class="mt-4 grid grid-cols-1 md:grid-cols-2 gap-3 text-sm">
+            <div class="bg-slate-50 rounded-lg p-3 border border-slate-200">
+                <h4 class="font-bold text-slate-800 mb-1"><i class="fa-solid fa-wave-square text-blue-400 mr-1"></i>離心幫浦 P-Q 曲線</h4>
+                <p class="text-slate-600">離心幫浦的壓力輸出會隨流量增加而下降，呈拋物線特性。本模擬採用 EN 1028 標準曲線：<br>
+                <code class="bg-white px-1 rounded text-xs">H = 1.3×P<sub>設定</sub> − 3×(Q/1000)²</code><br>
+                關斷壓（Q=0）= 設定值×1.3，額定點（Q=1000）= 設定值。</p>
+            </div>
+            <div class="bg-slate-50 rounded-lg p-3 border border-slate-200">
+                <h4 class="font-bold text-slate-800 mb-1"><i class="fa-solid fa-arrows-merge text-orange-400 mr-1"></i>串聯中繼壓力疊加</h4>
+                <p class="text-slate-600">A車→B車的中繼供水中，B車進水口壓力（A車送出壓）與B車自身增壓量可直接疊加：<br>
+                <code class="bg-white px-1 rounded text-xs">P<sub>總出水</sub> = P<sub>A送出</sub> + H<sub>B幫浦</sub></code><br>
+                這是串聯系統的核心優點，可突破單台幫浦的壓力上限。</p>
+            </div>
+            <div class="bg-red-50 rounded-lg p-3 border border-red-200">
+                <h4 class="font-bold text-red-700 mb-1"><i class="fa-solid fa-explosion text-red-500 mr-1"></i>搶水與氣蝕 (Cavitation)</h4>
+                <p class="text-slate-600">當 B 車需求流量超過 A 車供給能力，進水管形成負壓（低於大氣壓）。水在低壓下沸騰產生氣泡，氣泡在高壓區瞬間潰縮，產生數百 bar 的局部衝擊，嚴重損傷葉輪。本模擬呈現<strong class="text-red-600">漸進式壓力崩潰</strong>（比率²衰減）。</p>
+            </div>
+            <div class="bg-orange-50 rounded-lg p-3 border border-orange-200">
+                <h4 class="font-bold text-orange-700 mb-1"><i class="fa-solid fa-bomb text-orange-500 mr-1"></i>超壓風險 (Overpressure)</h4>
+                <p class="text-slate-600">系統總壓超過 17 bar 時，水帶接頭、水封與幫浦殼體有爆裂風險。EN 1028 規定幫浦殼體的試壓為額定壓力 1.5 倍，實際使用中應保持安全裕度。可透過部分關閉出水閥或降低引擎轉速來洩壓。</p>
+            </div>
+        </div>
+    </details>
+
+    <p class="text-center text-xs text-slate-400 pb-4">模擬僅供教育訓練參考，實際操作請依各車幫浦性能及SOP執行，若有建議/問題請聯繫沈翔翔</p>
+</div>
+
+<script>
+// ─── 頁面保護 ──────────────────────────────────────
+// 停用右鍵選單
+document.addEventListener('contextmenu', e => e.preventDefault());
+
+// 停用 F12 / Ctrl+Shift+I / Ctrl+Shift+J / Ctrl+U
+document.addEventListener('keydown', e => {
+    if (
+        e.key === 'F12' ||
+        (e.ctrlKey && e.shiftKey && ['I','i','J','j','C','c'].includes(e.key)) ||
+        (e.ctrlKey && ['U','u'].includes(e.key))
+    ) {
+        e.preventDefault();
+        return false;
+    }
+});
+
+// ─── DOM 參考 ──────────────────────────────────────
+const s_APres = document.getElementById('sliderAPressure');
+const s_ACap  = document.getElementById('sliderACapacity');
+const s_BEff  = document.getElementById('sliderBEffort');
+const s_BTar  = document.getElementById('sliderBTarget');
+
+const v_APres = document.getElementById('valAPressure');
+const v_ACap  = document.getElementById('valACapacity');
+const v_BEff  = document.getElementById('valBEffort');
+const v_BTar  = document.getElementById('valBTarget');
+
+const dispAOut      = document.getElementById('dispAOut');
+const dispBInlet    = document.getElementById('dispBInlet');
+const dispBDev      = document.getElementById('dispBDev');
+const dispBOut_node = document.getElementById('dispBOut');
+const dispTotalPres = document.getElementById('dispTotalPres');
+const dispActualFlow= document.getElementById('dispActualFlow');
+
+const pipeAB   = document.getElementById('pipeAB');
+const pipeBOut = document.getElementById('pipeBOut');
+const labelAB  = document.getElementById('labelAB');
+const labelBOut= document.getElementById('labelBOut');
+const nodeB    = document.getElementById('nodeB');
+
+const alertPanel  = document.getElementById('alertPanel');
+const alertIcon   = document.getElementById('alertIcon');
+const alertTitle  = document.getElementById('alertTitle');
+const alertDetail = document.getElementById('alertDetail');
+
+const supplyBar        = document.getElementById('supplyBar');
+const supplyRatioLabel = document.getElementById('supplyRatioLabel');
+const specShutoff      = document.getElementById('specShutoff');
+const specMaxFlow      = document.getElementById('specMaxFlow');
+
+// ─── P-Q 圖表映射 (viewBox 420×230) ────────────────
+// 繪圖區: x=[52,390] y=[12,192] → 338px × 180px
+// 最大軸: Q_max=2200 L/min, H_max=18 bar (但17bar=限制)
+const PQ = {
+    x0: 52, y0: 192, w: 338, h: 180,
+    maxQ: 2200, maxH: 18,
+    toX(q){ return this.x0 + (q / this.maxQ) * this.w; },
+    toY(p){ return this.y0 - (p / this.maxH) * this.h; }
+};
+
+// ─── 主計算函式 ────────────────────────────────────
+function updateSimulation() {
+    // 讀值
+    const aPressure   = parseFloat(s_APres.value); // bar
+    const aCapacity   = parseFloat(s_ACap.value);  // L/min
+    const bPumpSet    = parseFloat(s_BEff.value);  // bar（額定流量目標）
+    const bTargetFlow = parseFloat(s_BTar.value);  // L/min
+
+    // ── 更新滑桿標籤
+    v_APres.textContent = `${aPressure} bar`;
+    v_ACap.textContent  = `${aCapacity} L/min`;
+    v_BEff.textContent  = `${bPumpSet} bar`;
+    v_BTar.textContent  = `${bTargetFlow} L/min`;
+
+    // ── 幫浦曲線參數（符合 EN 1028-FPN 10-1000 物理規範）
+    // H = 1.3 × P_設定 - 3 × (Q/1000)²
+    // 關斷壓（Q=0）= 1.3×P_設定；額定點（Q=1000）= P_設定 ✓
+    const shutoffPres = bPumpSet * 1.3;
+    const maxFlowQ    = Math.sqrt(shutoffPres / 3) * 1000; // H=0 時的最大流量
+
+    // 更新名牌動態資訊
+    specShutoff.textContent = `${shutoffPres.toFixed(1)} bar`;
+    specMaxFlow.textContent = `~${Math.round(maxFlowQ)} L/min`;
+
+    // ── 流量計算
+    const isStarving  = bTargetFlow > aCapacity;
+    const isCaution   = !isStarving && aCapacity > 0 && bTargetFlow > aCapacity * 0.8;
+    const actualFlow  = Math.min(aCapacity, bTargetFlow);
+
+    // ── 幫浦增壓量（依 P-Q 曲線）
+    let bDevelopedPres = Math.max(0, shutoffPres - 3 * Math.pow(actualFlow / 1000, 2));
+
+    // ── 搶水時：漸進式壓力崩潰（比率²衰減，比「瞬間歸零」更符合物理）
+    let collapseFactor = 1;
+    if (isStarving && bTargetFlow > 0) {
+        collapseFactor = Math.pow(aCapacity / bTargetFlow, 2);
+        bDevelopedPres *= collapseFactor;
+    }
+
+    // ── 進水壓（搶水時進水口轉為負壓，等效有效進水壓降低）
+    const effectiveInletPres = isStarving
+        ? aPressure * (aCapacity / bTargetFlow)  // 負壓效應
+        : aPressure;
+
+    // ── 總出水壓
+    let totalPressure = effectiveInletPres + bDevelopedPres;
+
+    // ── 供水裕度
+    const supplyRatioPct = aCapacity > 0
+        ? Math.min(100, (bTargetFlow / aCapacity) * 100)
+        : (bTargetFlow > 0 ? 100 : 0);
+
+    // ── 判斷狀態
+    let status = 'normal';
+    if (isStarving)              status = 'starving';
+    else if (totalPressure >= 17) status = 'overpressure';
+    else if (actualFlow > 1000)  status = 'overrated';
+    else if (isCaution)          status = 'caution';
+
+    // ══════════ UI 更新 ════════════════════════════
+
+    // 滑桿區顯示
+    dispAOut.textContent      = `${aPressure} bar`;
+    dispBInlet.textContent    = `${effectiveInletPres.toFixed(1)} bar`;
+    dispBDev.textContent      = `+${bDevelopedPres.toFixed(1)} bar`;
+    dispBOut_node.textContent = `${totalPressure.toFixed(1)} bar`;
+    dispActualFlow.textContent= `${actualFlow} L/min`;
+
+    // 出水壓主顯示
+    if (status === 'starving') {
+        dispTotalPres.textContent = totalPressure.toFixed(1);
+        dispTotalPres.className   = 'text-4xl font-black text-red-500 leading-none mt-1';
+    } else if (status === 'overpressure') {
+        dispTotalPres.textContent = totalPressure.toFixed(1);
+        dispTotalPres.className   = 'text-4xl font-black text-orange-600 leading-none mt-1';
+    } else {
+        dispTotalPres.textContent = totalPressure.toFixed(1);
+        dispTotalPres.className   = 'text-4xl font-black text-orange-600 leading-none mt-1';
+    }
+
+    // 管路動畫
+    const animSpeed = actualFlow > 0
+        ? `${Math.max(0.25, Math.min(2, 2000 / actualFlow))}s`
+        : '1s';
+    const pipeBase = 'w-2 h-12 md:w-full md:h-4 rounded-full transition-all duration-300 ';
+    if (actualFlow > 0 && !isStarving) {
+        const pipeColor = isCaution ? 'bg-yellow-400' : 'bg-blue-500';
+        pipeAB.className   = pipeBase + pipeColor + ' pipe-flow';
+        pipeBOut.className = pipeBase + pipeColor + ' pipe-flow';
+        pipeAB.style.animationDuration   = animSpeed;
+        pipeBOut.style.animationDuration = animSpeed;
+    } else if (isStarving && actualFlow > 0) {
+        pipeAB.className   = pipeBase + 'bg-red-400 pipe-flow';
+        pipeBOut.className = pipeBase + 'bg-red-200';
+        pipeAB.style.animationDuration = '0.3s';
+    } else {
+        pipeAB.className   = pipeBase + 'bg-slate-300';
+        pipeBOut.className = pipeBase + 'bg-slate-300';
+    }
+    labelAB.textContent  = `進水: ${actualFlow} L/min`;
+    labelBOut.textContent= `出水: ${actualFlow} L/min`;
+
+    // 供水裕度條
+    supplyRatioLabel.textContent = `需求 / 供給 = ${supplyRatioPct.toFixed(0)}%`;
+    supplyBar.style.width = `${Math.min(100, supplyRatioPct)}%`;
+    supplyBar.className = 'h-full rounded-full transition-all duration-300 ' + (
+        supplyRatioPct >= 100 ? 'bg-red-500' :
+        supplyRatioPct >= 80  ? 'bg-yellow-400' : 'bg-emerald-400'
+    );
+
+    // B車節點動畫
+    nodeB.classList.remove('shake-danger', 'pulse-overpressure');
+    if (status === 'starving')     nodeB.classList.add('shake-danger');
+    if (status === 'overpressure') nodeB.classList.add('pulse-overpressure');
+
+    // 警報面板
+    const ALERTS = {
+        normal:      ['bg-emerald-100 border-2 border-emerald-400 text-emerald-800',
+                      'fa-solid fa-shield-check text-3xl text-emerald-500',
+                      '供水系統平衡', '管路與幫浦運作安全，各項參數正常。'],
+        caution:     ['bg-yellow-100 border-2 border-yellow-400 text-yellow-800',
+                      'fa-solid fa-triangle-exclamation text-3xl text-yellow-500',
+                      '注意：供水裕度不足',
+                      `需求流量已達供給能力 ${supplyRatioPct.toFixed(0)}%，接近搶水臨界值。請增加水源或降低出水需求。`],
+        overrated:   ['bg-yellow-100 border-2 border-yellow-400 text-yellow-800',
+                      'fa-solid fa-circle-exclamation text-3xl text-yellow-500',
+                      '提醒：超過額定流量',
+                      `目前出水 ${actualFlow} L/min 超過幫浦額定值 1000 L/min，幫浦效率下降，增壓能力減弱。`],
+        starving:    ['bg-red-100 border-2 border-red-500 text-red-800',
+                      'fa-solid fa-skull-crossbones text-3xl text-red-500',
+                      '嚴重危險：發生「搶水」— 氣蝕損毀幫浦',
+                      `A車最大供水 ${aCapacity} L/min，B車需求 ${bTargetFlow} L/min，進水口已呈負壓。水在低壓下汽化，氣泡潰縮衝擊葉輪，壓力崩潰中！`],
+        overpressure:['bg-orange-100 border-2 border-orange-500 text-orange-800',
+                      'fa-solid fa-bomb text-3xl text-orange-500',
+                      `危險：總壓 ${totalPressure.toFixed(1)} bar 超過極限`,
+                      '系統壓力已超過 17 bar 結構極限，水帶接頭與水封有爆裂風險！請立即降低油門或開啟洩壓閥。']
+    };
+    const [cls, icon, title, detail] = ALERTS[status];
+    alertPanel.className = `rounded-xl p-4 md:p-5 font-bold shadow-md transition-all duration-300 flex flex-col md:flex-row items-center justify-center gap-3 text-center md:text-left ${cls}`;
+    alertIcon.className  = icon;
+    alertTitle.textContent  = title;
+    alertDetail.textContent = detail;
+
+    // P-Q 曲線更新（傳入 effectiveInletPres 以計算動態增壓上限）
+    drawPQChart(bPumpSet, shutoffPres, actualFlow, bDevelopedPres, maxFlowQ, status, effectiveInletPres);
+}
+
+// ─── P-Q 曲線繪製 ───────────────────────────────────
+function drawPQChart(bPumpSet, shutoffPres, actualFlow, bDev, maxFlowQ, status, effectiveInletPres) {
+    // 幫浦曲線路徑
+    const pts = [];
+    for (let q = 0; q <= Math.min(maxFlowQ + 50, PQ.maxQ); q += 20) {
+        const h = Math.max(0, shutoffPres - 3 * Math.pow(q / 1000, 2));
+        pts.push(`${PQ.toX(q).toFixed(1)},${PQ.toY(h).toFixed(1)}`);
+        if (h <= 0) break;
+    }
+    document.getElementById('pqCurve').setAttribute('points', pts.join(' '));
+
+    // ── 動態增壓量上限線（核心修正）
+    // 系統極限 17 bar = A車進水壓 + B車增壓量
+    // → B車增壓量上限 = 17 − effectiveInletPres
+    const devHeadLimit = Math.max(0, 17 - effectiveInletPres);
+    const limitY = PQ.toY(devHeadLimit);
+    const limitLine = document.getElementById('pqLimitLine');
+    limitLine.setAttribute('y1', limitY.toFixed(1));
+    limitLine.setAttribute('y2', limitY.toFixed(1));
+    const limitLabel = document.getElementById('pqLimitLabel');
+    limitLabel.setAttribute('y', Math.max(10, limitY - 3).toFixed(1));
+    limitLabel.textContent =
+        `增壓上限 ${devHeadLimit.toFixed(1)} bar（= 17 − ${effectiveInletPres.toFixed(1)} bar進水）`;
+
+    // 關斷壓標籤
+    const shutY = PQ.toY(shutoffPres);
+    const shutLabel = document.getElementById('pqShutoffLabel');
+    shutLabel.setAttribute('y', Math.max(limitY + 11, shutY - 4).toFixed(1));
+    shutLabel.textContent = `全閉揚程 ${shutoffPres.toFixed(1)} bar`;
+
+    // 額定點水平虛線（Y = bPumpSet）
+    const ratedH_y = PQ.toY(bPumpSet);
+    document.getElementById('pqRatedH').setAttribute('y1', ratedH_y.toFixed(1));
+    document.getElementById('pqRatedH').setAttribute('y2', ratedH_y.toFixed(1));
+    document.getElementById('pqRatedDot').setAttribute('cy', ratedH_y.toFixed(1));
+    document.getElementById('pqRatedLabel').setAttribute('y', (ratedH_y - 4).toFixed(1));
+
+    // 工作點
+    const opX = PQ.toX(actualFlow);
+    const opY = PQ.toY(bDev);
+    const opDot = document.getElementById('pqOpPoint');
+    opDot.setAttribute('cx', opX.toFixed(1));
+    opDot.setAttribute('cy', opY.toFixed(1));
+    opDot.setAttribute('fill',
+        status === 'starving'     ? '#ef4444' :
+        status === 'overpressure' ? '#f97316' :
+        status === 'caution'      ? '#eab308' : '#3b82f6'
+    );
+}
+
+// ─── 快速情境預設 ────────────────────────────────────
+function applyPreset(aPres, aCap, bEff, bTar) {
+    s_APres.value = aPres;
+    s_ACap.value  = aCap;
+    s_BEff.value  = bEff;
+    s_BTar.value  = bTar;
+    updateSimulation();
+}
+
+// ─── 事件綁定 ────────────────────────────────────────
+[s_APres, s_ACap, s_BEff, s_BTar].forEach(el =>
+    el.addEventListener('input', updateSimulation)
+);
+
+// 初始化
+updateSimulation();
+</script>
+</body>
+</html>
